@@ -15,14 +15,22 @@ namespace NuclearMenuBackground
     {
         private static void Postfix(MainMenu __instance)
         {
-            MainMenuBackgroundController.EnsureBrowseButton(__instance);
-            MainMenuBackgroundController.ApplyConfiguredBackground();
+            MainMenuBackgroundController.Tick(__instance);
+        }
+    }
+
+    [HarmonyPatch(typeof(MainMenu), "Update")]
+    internal static class MainMenuUpdatePatch
+    {
+        private static void Postfix(MainMenu __instance)
+        {
+            MainMenuBackgroundController.Tick(__instance);
         }
     }
 
     internal static class MainMenuBackgroundController
     {
-        private const string DefaultBackgroundSpriteName = "MainMenuBackground309";
+        private const string DefaultBackgroundSpritePrefix = "MainMenuBackground";
         private const string BrowseButtonName = "CustomBackgroundBrowseButton";
         private static readonly ExtensionFilter[] ImageFilters =
         {
@@ -30,10 +38,21 @@ namespace NuclearMenuBackground
         };
 
         private static readonly Dictionary<int, Sprite> DefaultSprites = new Dictionary<int, Sprite>();
+        private static readonly Dictionary<int, Texture> DefaultTextures = new Dictionary<int, Texture>();
 
         private static Texture2D? _loadedTexture;
         private static Sprite? _loadedSprite;
         private static string? _loadedImagePath;
+        private static bool _loggedImageTargets;
+        private static bool _loggedRawImageTargets;
+        private static MainMenu? _currentMainMenu;
+
+        internal static void Tick(MainMenu mainMenu)
+        {
+            _currentMainMenu = mainMenu;
+            EnsureBrowseButton(mainMenu);
+            ApplyConfiguredBackground(mainMenu);
+        }
 
         internal static void EnsureBrowseButton(MainMenu mainMenu)
         {
@@ -51,7 +70,7 @@ namespace NuclearMenuBackground
 
             var browseButtonObject = UnityEngine.Object.Instantiate(missionsButton.gameObject, missionsButton.transform.parent);
             browseButtonObject.name = BrowseButtonName;
-            browseButtonObject.transform.SetSiblingIndex(missionsButton.transform.GetSiblingIndex() + 1);
+            browseButtonObject.transform.SetAsLastSibling();
 
             var browseButton = browseButtonObject.GetComponent<Button>();
             browseButton.onClick = new Button.ButtonClickedEvent();
@@ -60,19 +79,25 @@ namespace NuclearMenuBackground
             SetButtonLabel(browseButtonObject, "Browse Background");
         }
 
-        internal static void ApplyConfiguredBackground()
+        internal static void ApplyConfiguredBackground(MainMenu mainMenu)
         {
             var imagePath = Plugin.Instance.CustomImagePath.Value.Trim();
-            if (!TryLoadSprite(imagePath, out var customSprite))
+            if (!TryLoadSprite(imagePath, out var customSprite, out var customTexture))
             {
-                RestoreDefaultBackgrounds();
+                RestoreDefaultBackgrounds(mainMenu);
                 return;
             }
 
-            foreach (var image in FindTargetImages())
+            foreach (var image in FindTargetImages(mainMenu))
             {
                 image.sprite = customSprite;
                 image.SetAllDirty();
+            }
+
+            foreach (var rawImage in FindTargetRawImages(mainMenu))
+            {
+                rawImage.texture = customTexture;
+                rawImage.SetAllDirty();
             }
         }
 
@@ -104,12 +129,15 @@ namespace NuclearMenuBackground
 
             Plugin.Instance.CustomImagePath.Value = selectedPaths[0];
             Plugin.Instance.Config.Save();
-            ApplyConfiguredBackground();
+            if (_currentMainMenu != null)
+            {
+                ApplyConfiguredBackground(_currentMainMenu);
+            }
         }
 
-        private static void RestoreDefaultBackgrounds()
+        private static void RestoreDefaultBackgrounds(MainMenu mainMenu)
         {
-            foreach (var image in FindTargetImages())
+            foreach (var image in FindTargetImages(mainMenu))
             {
                 if (DefaultSprites.TryGetValue(image.GetInstanceID(), out var defaultSprite))
                 {
@@ -117,11 +145,21 @@ namespace NuclearMenuBackground
                     image.SetAllDirty();
                 }
             }
+
+            foreach (var rawImage in FindTargetRawImages(mainMenu))
+            {
+                if (DefaultTextures.TryGetValue(rawImage.GetInstanceID(), out var defaultTexture))
+                {
+                    rawImage.texture = defaultTexture;
+                    rawImage.SetAllDirty();
+                }
+            }
         }
 
-        private static bool TryLoadSprite(string imagePath, out Sprite? sprite)
+        private static bool TryLoadSprite(string imagePath, out Sprite? sprite, out Texture2D? texture)
         {
             sprite = null;
+            texture = null;
             if (string.IsNullOrWhiteSpace(imagePath))
             {
                 return false;
@@ -130,6 +168,7 @@ namespace NuclearMenuBackground
             if (_loadedSprite != null && string.Equals(_loadedImagePath, imagePath, StringComparison.OrdinalIgnoreCase))
             {
                 sprite = _loadedSprite;
+                texture = _loadedTexture;
                 return true;
             }
 
@@ -143,10 +182,10 @@ namespace NuclearMenuBackground
             try
             {
                 var imageBytes = File.ReadAllBytes(imagePath);
-                var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                if (!ImageConversion.LoadImage(texture, imageBytes, false))
+                var loadedTexture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (!ImageConversion.LoadImage(loadedTexture, imageBytes, false))
                 {
-                    UnityEngine.Object.Destroy(texture);
+                    UnityEngine.Object.Destroy(loadedTexture);
                     Plugin.Instance.Log.LogWarning($"Failed to decode image file: {imagePath}");
                     DisposeLoadedImage();
                     return false;
@@ -154,12 +193,13 @@ namespace NuclearMenuBackground
 
                 DisposeLoadedImage();
 
-                texture.name = Path.GetFileName(imagePath);
-                _loadedTexture = texture;
-                _loadedSprite = Sprite.Create(texture, new Rect(0f, 0f, texture.width, texture.height), new Vector2(0.5f, 0.5f), 100f);
-                _loadedSprite.name = texture.name;
+                loadedTexture.name = Path.GetFileName(imagePath);
+                _loadedTexture = loadedTexture;
+                _loadedSprite = Sprite.Create(loadedTexture, new Rect(0f, 0f, loadedTexture.width, loadedTexture.height), new Vector2(0.5f, 0.5f), 100f);
+                _loadedSprite.name = loadedTexture.name;
                 _loadedImagePath = imagePath;
                 sprite = _loadedSprite;
+                texture = _loadedTexture;
                 return true;
             }
             catch (Exception ex)
@@ -170,23 +210,74 @@ namespace NuclearMenuBackground
             }
         }
 
-        private static List<Image> FindTargetImages()
+        private static List<Image> FindTargetImages(MainMenu mainMenu)
         {
-            var targets = new List<Image>();
-            foreach (var image in UnityEngine.Object.FindObjectsOfType<Image>(true))
+            var allImages = UnityEngine.Object.FindObjectsOfType<Image>(true);
+            var explicitTargets = new List<Image>();
+            var fallbackTargets = new List<Image>();
+
+            foreach (var image in allImages)
             {
-                if (image.sprite == null || image.sprite.name != DefaultBackgroundSpriteName)
+                if (image.gameObject.scene != mainMenu.gameObject.scene)
                 {
                     continue;
                 }
 
                 var instanceId = image.GetInstanceID();
-                if (!DefaultSprites.ContainsKey(instanceId))
+                if (!DefaultSprites.ContainsKey(instanceId) && image.sprite != null)
                 {
                     DefaultSprites[instanceId] = image.sprite;
                 }
 
-                targets.Add(image);
+                if (HasMainMenuBackgroundSprite(image))
+                {
+                    explicitTargets.Add(image);
+                    continue;
+                }
+
+                if (LooksLikeLargeBackground(image.gameObject.name, image.rectTransform))
+                {
+                    fallbackTargets.Add(image);
+                }
+            }
+
+            if (!_loggedImageTargets)
+            {
+                _loggedImageTargets = true;
+                Plugin.Instance.Log.LogInfo($"Image background candidates: explicit={explicitTargets.Count}, fallback={fallbackTargets.Count}");
+            }
+
+            return explicitTargets.Count > 0 ? explicitTargets : fallbackTargets;
+        }
+
+        private static List<RawImage> FindTargetRawImages(MainMenu mainMenu)
+        {
+            var targets = new List<RawImage>();
+            foreach (var rawImage in UnityEngine.Object.FindObjectsOfType<RawImage>(true))
+            {
+                if (rawImage.gameObject.scene != mainMenu.gameObject.scene)
+                {
+                    continue;
+                }
+
+                if (!LooksLikeLargeBackground(rawImage.gameObject.name, rawImage.rectTransform))
+                {
+                    continue;
+                }
+
+                var instanceId = rawImage.GetInstanceID();
+                if (!DefaultTextures.ContainsKey(instanceId) && rawImage.texture != null)
+                {
+                    DefaultTextures[instanceId] = rawImage.texture;
+                }
+
+                targets.Add(rawImage);
+            }
+
+            if (!_loggedRawImageTargets)
+            {
+                _loggedRawImageTargets = true;
+                Plugin.Instance.Log.LogInfo($"RawImage background candidates: {targets.Count}");
             }
 
             return targets;
@@ -217,6 +308,23 @@ namespace NuclearMenuBackground
             {
                 label.text = text;
             }
+        }
+
+        private static bool HasMainMenuBackgroundSprite(Image image)
+        {
+            return image.sprite != null
+                && image.sprite.name.IndexOf(DefaultBackgroundSpritePrefix, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool LooksLikeLargeBackground(string objectName, RectTransform rectTransform)
+        {
+            if (objectName.IndexOf("background", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                return false;
+            }
+
+            var rect = rectTransform.rect;
+            return rect.width * rect.height >= 50000f;
         }
     }
 }
