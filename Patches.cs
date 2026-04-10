@@ -10,7 +10,7 @@ using UnityEngine.UI;
 
 namespace NuclearMenuBackground
 {
-    [HarmonyPatch(typeof(MainMenu), nameof(MainMenu.Start))]
+    [HarmonyPatch(typeof(MainMenu), "Start")]
     internal static class MainMenuPatch
     {
         private static void Postfix(MainMenu __instance)
@@ -40,7 +40,7 @@ namespace NuclearMenuBackground
             var missionsButton = AccessTools.Field(typeof(MainMenu), "missionsButton")?.GetValue(mainMenu) as Button;
             if (missionsButton == null)
             {
-                Plugin.Instance.Logger.LogWarning("Could not find the missions button to clone for the background picker.");
+                Plugin.Instance.Log.LogWarning("Could not find the missions button to clone for the background picker.");
                 return;
             }
 
@@ -135,7 +135,7 @@ namespace NuclearMenuBackground
 
             if (!File.Exists(imagePath))
             {
-                Plugin.Instance.Logger.LogWarning($"Configured background image was not found: {imagePath}");
+                Plugin.Instance.Log.LogWarning($"Configured background image was not found: {imagePath}");
                 DisposeLoadedImage();
                 return false;
             }
@@ -147,7 +147,7 @@ namespace NuclearMenuBackground
                 if (!ImageConversion.LoadImage(texture, imageBytes, false))
                 {
                     UnityEngine.Object.Destroy(texture);
-                    Plugin.Instance.Logger.LogWarning($"Failed to decode image file: {imagePath}");
+                    Plugin.Instance.Log.LogWarning($"Failed to decode image file: {imagePath}");
                     DisposeLoadedImage();
                     return false;
                 }
@@ -164,7 +164,7 @@ namespace NuclearMenuBackground
             }
             catch (Exception ex)
             {
-                Plugin.Instance.Logger.LogWarning($"Failed to load configured background image '{imagePath}': {ex.Message}");
+                Plugin.Instance.Log.LogWarning($"Failed to load configured background image '{imagePath}': {ex.Message}");
                 DisposeLoadedImage();
                 return false;
             }

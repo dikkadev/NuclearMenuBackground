@@ -1,5 +1,6 @@
 using BepInEx;
 using BepInEx.Configuration;
+using BepInEx.Logging;
 using HarmonyLib;
 
 namespace NuclearMenuBackground
@@ -12,6 +13,7 @@ namespace NuclearMenuBackground
         private Harmony? _harmony;
 
         internal ConfigEntry<string> CustomImagePath { get; private set; } = null!;
+        internal ManualLogSource Log => Logger;
 
         private void Awake()
         {

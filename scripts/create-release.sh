@@ -42,7 +42,6 @@ fi
 TAG="v$VERSION"
 DIST_DIR="$REPO_ROOT/dist"
 STAGE_ROOT="$DIST_DIR/stage"
-PACKAGE_ROOT="$STAGE_ROOT/NuclearUnits"
 PACKAGE_ROOT="$STAGE_ROOT/NuclearMenuBackground"
 ARCHIVE_PATH="$DIST_DIR/NuclearMenuBackground-${TAG}.7z"
 
